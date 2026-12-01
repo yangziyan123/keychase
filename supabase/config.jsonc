@@ -1,0 +1,39 @@
+{
+  "project_id": "keychase",
+  "api": { "enabled": true },
+  "local_smtp": { "enabled": true, "port": 54324 },
+  "realtime": { "enabled": false },
+  "studio": { "enabled": false },
+  "storage": { "enabled": false },
+  "analytics": { "enabled": false },
+  "db": { "seed": { "enabled": false } },
+  "auth": {
+    "enabled": true,
+    "site_url": "http://127.0.0.1:5173",
+    "enable_signup": true,
+    "email": {
+      "enabled": true,
+      "enable_confirmations": true,
+      "max_frequency": "1m",
+      "otp_length": 6,
+      "otp_expiry": 600,
+      "template": {
+        "confirmation": {
+          "subject": "键盘追缉 · 邮箱验证码",
+          "content_path": "./supabase/templates/email-code.html"
+        },
+        "magic_link": {
+          "subject": "键盘追缉 · 邮箱验证码",
+          "content_path": "./supabase/templates/email-code.html"
+        }
+      }
+    }
+  },
+  "edge_runtime": { "enabled": true },
+  "functions": {
+    "keychase": {
+      "verify_jwt": false,
+      "entrypoint": "./functions/keychase/index.js"
+    }
+  }
+}

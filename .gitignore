@@ -1,6 +1,12 @@
 /Blender MCP 操作记录.md
 /node_modules/
 /dist/
+/.env
+/.env.local
+/.env.*.local
+/supabase/.temp/
+/supabase/.branches/
+/supabase/functions/keychase/index.js
 /.playwright-cli/
 /.agents/
 /.openai/

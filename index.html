@@ -16,9 +16,14 @@
         </h1>
         <img class="cover-image" id="cover-image" src="./assets/keychase-cover-clean.png" width="1672" height="941" fetchpriority="high"
           alt="橙衣小偷从斑马线冲向镜头，蓝制服警察紧追在后" />
-        <button class="cover-start" id="start-game" type="button" aria-haspopup="dialog" aria-controls="difficulty-dialog" disabled>
-          <span class="cover-start-face"><span class="cover-start-icon" aria-hidden="true"></span>开始游戏</span>
-        </button>
+        <div class="cover-play">
+          <button class="button cover-button cover-start" id="start-game" type="button" aria-controls="start-options" disabled>开始游戏</button>
+          <div class="cover-play-options" id="start-options" role="group" aria-label="游玩方式" hidden>
+            <button class="button cover-button" id="start-login" type="button" aria-haspopup="dialog" aria-controls="account-dialog">登录</button>
+            <button class="button cover-button cover-guest" id="start-direct" type="button">直接游玩</button>
+          </div>
+        </div>
+        <button class="button cover-button cover-online" id="cover-online" type="button" aria-haspopup="dialog" aria-controls="online-dialog" hidden>每日排行榜</button>
       </div>
     </main>
     <main class="game" id="app" data-state="loading" tabindex="-1" hidden>
@@ -79,6 +84,8 @@
             <div id="result" class="result" hidden>
               <p id="result-status" role="status"></p>
               <p class="result-distance" id="result-distance" hidden></p>
+              <p class="ranked-result" id="ranked-result" role="status" hidden></p>
+              <button id="retry-score" class="button" type="button" hidden>重试提交</button>
               <button id="replay" class="button primary" type="button" hidden>再跑一局</button>
             </div>
           </div>
@@ -110,9 +117,11 @@
           <button type="button" class="button" id="shuffle" disabled>换地图</button>
         </div>
         <div class="run-controls">
+          <button type="button" class="button" id="game-online" aria-label="每日排行榜" aria-haspopup="dialog" aria-controls="online-dialog" hidden disabled>排行榜</button>
           <button type="button" class="button" id="mute" aria-pressed="false" disabled>静音</button>
           <button type="button" class="button" id="reset" disabled>重开</button>
           <button type="button" class="button" id="pause" disabled>暂停</button>
+          <button type="button" class="button game-account" id="game-account" aria-haspopup="dialog" aria-controls="account-dialog" hidden disabled>登录</button>
         </div>
       </div>
     </main>
@@ -121,7 +130,7 @@
       <form method="dialog">
         <header class="difficulty-heading">
           <h2 id="difficulty-heading">选择难度</h2>
-          <p id="difficulty-note"></p>
+          <p id="difficulty-note">切换难度会在同一张地图上重开本局。</p>
         </header>
         <div class="difficulty-options" role="radiogroup" aria-labelledby="difficulty-heading">
           <label class="difficulty-option">
@@ -139,9 +148,84 @@
         </div>
         <footer class="difficulty-actions">
           <button class="button" id="difficulty-cancel" type="button">取消</button>
-          <button class="button difficulty-confirm" id="difficulty-confirm" type="submit" value="confirm">进入游戏</button>
+          <button class="button difficulty-confirm" id="difficulty-confirm" type="submit" value="confirm">切换并重开</button>
         </footer>
       </form>
+    </dialog>
+    <dialog class="online-dialog" id="online-dialog" aria-labelledby="online-title">
+      <header class="online-header">
+        <h2 id="online-title">每日排行榜</h2>
+        <form method="dialog">
+          <button class="button" type="submit" aria-label="关闭排行榜" autofocus>关闭</button>
+        </form>
+      </header>
+      <div class="online-body">
+        <div class="online-filters">
+          <label>文章语言
+            <select id="online-language">
+              <option value="en">English</option>
+              <option value="zh">中文</option>
+            </select>
+          </label>
+          <label>难度
+            <select id="online-difficulty">
+              <option value="easy">简单</option>
+              <option value="normal" selected>普通</option>
+              <option value="hard">困难</option>
+            </select>
+          </label>
+        </div>
+        <p id="online-board-status" role="status"></p>
+        <div class="online-scores" id="online-scores" hidden>
+          <table aria-label="今日成绩">
+            <thead><tr><th scope="col">名次</th><th scope="col">玩家</th><th scope="col">里程</th><th scope="col">正确率</th></tr></thead>
+            <tbody id="online-board"></tbody>
+          </table>
+        </div>
+        <p id="online-personal" hidden></p>
+        <p id="online-start-status" role="status"></p>
+        <button class="button primary online-start" id="online-start" type="button" hidden>开始今日挑战</button>
+      </div>
+    </dialog>
+    <dialog class="online-dialog account-dialog" id="account-dialog" aria-labelledby="account-title">
+      <header class="online-header">
+        <h2 id="account-title">邮箱登录</h2>
+        <form method="dialog">
+          <button class="button" type="submit" aria-label="关闭账号窗口" autofocus>关闭</button>
+        </form>
+      </header>
+      <div class="online-body">
+        <p id="online-unavailable" hidden>邮箱登录暂未开放。</p>
+        <p class="account-email" id="online-current-email" hidden></p>
+        <form id="online-email-form" hidden>
+          <label for="online-email">邮箱</label>
+          <div class="online-row">
+            <input id="online-email" name="email" type="email" autocomplete="email" maxlength="254" required />
+            <button class="button primary" type="submit">发送验证码</button>
+          </div>
+        </form>
+        <form id="online-code-form" hidden>
+          <p id="online-code-email"></p>
+          <label for="online-code">邮箱验证码</label>
+          <div class="online-row">
+            <input id="online-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" required />
+            <button class="button primary" type="submit">验证并登录</button>
+          </div>
+          <div class="online-row">
+            <button class="button" id="online-resend" type="button">重发验证码</button>
+            <button class="button" id="online-change-email" type="button">更换邮箱</button>
+          </div>
+        </form>
+        <form id="online-profile-form" hidden>
+          <label for="online-nickname">上榜昵称</label>
+          <div class="online-row">
+            <input id="online-nickname" name="nickname" minlength="2" maxlength="48" autocomplete="nickname" required />
+            <button class="button primary" type="submit">保存昵称</button>
+          </div>
+        </form>
+        <p id="online-account-status" role="status"></p>
+        <button class="button account-sign-out" id="online-sign-out" type="button" hidden>退出登录</button>
+      </div>
     </dialog>
     <script type="module" src="/src/entry.js"></script>
   </body>

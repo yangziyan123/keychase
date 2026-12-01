@@ -8,6 +8,7 @@ import { connectTypingInput } from "./typing-input.js";
 import { isGreetingKey } from "./pedestrians.js";
 import { createPedestrianView } from "./pedestrian-view.js";
 import { createRewardGuide, createRewardView } from "./reward-view.js";
+import { createRankedRun, isRankedInput, MAX_RANKED_EVENTS, MAX_RANKED_TICKS, RANKED_TICK_MS } from "./ranked.js";
 
 const get = (id) => document.getElementById(id);
 const app = get("app");
@@ -19,6 +20,8 @@ const overlay = get("overlay");
 const result = get("result");
 const replay = get("replay");
 const resultDistance = get("result-distance");
+const rankedResult = get("ranked-result");
+const retryScore = get("retry-score");
 const typingStatus = get("typing-status");
 const accuracyUnit = get("accuracy-unit");
 const metrics = Object.fromEntries(["distance", "gap", "speed", "police-speed", "rate", "accuracy"].map((id) => [id, get(id)]));
@@ -39,7 +42,7 @@ const prompts = {
 };
 const errorMessage = "输错了，请重试高亮的字符。";
 
-export async function main(difficulty, pickDifficulty) {
+export async function main(difficulty, pickDifficulty, online = null, initialChallenge = null) {
   const street = await createStreet(view);
   const showArticle = createArticleView(get("article-window"), get("article-track"), get("active-character"), get("article-source"));
   const showRewards = createRewardView(get("bend-rewards"), get("reward-feedback"), get("reward-announcement"));
@@ -56,7 +59,7 @@ export async function main(difficulty, pickDifficulty) {
   const url = new URL(window.location.href);
   const seedQuery = url.searchParams.get("seed") ?? "";
   let seed = /^[0-9a-f]{1,8}$/i.test(seedQuery) ? Number.parseInt(seedQuery, 16) : randomSeed();
-  let language = url.searchParams.get("lang") === "zh" ? "zh" : "en";
+  let language = initialChallenge?.language ?? (url.searchParams.get("lang") === "zh" ? "zh" : "en");
   let articleStorage;
   try {
     articleStorage = window.localStorage;
@@ -65,6 +68,7 @@ export async function main(difficulty, pickDifficulty) {
   }
   const articleDecks = {};
   let chase;
+  let ranked;
   let simulatedAt = performance.now();
   let drawnAt = simulatedAt;
   let dirty = true;
@@ -73,6 +77,7 @@ export async function main(difficulty, pickDifficulty) {
   let heardReward;
   let heardPedestrian;
   let resumeAfterGuide = false;
+  let resumeAfterOnline = false;
 
   function focusInput() {
     if (canType()) input.focus({ preventScroll: true });
@@ -82,7 +87,7 @@ export async function main(difficulty, pickDifficulty) {
     clearTimeout(errorTimer);
     typing.dataset.error = "false";
     text(typingStatus, "");
-    text(hint, prompts[chase.phase]);
+    text(hint, ranked && chase.phase === "ready" ? "今日挑战 · 打对第一个字符起跑。挑战计时连续进行。" : prompts[chase.phase]);
   }
 
   function showPhase() {
@@ -100,7 +105,10 @@ export async function main(difficulty, pickDifficulty) {
     }
     if (app.dataset.state === phase) return;
     app.dataset.state = phase;
-    controls.pause.disabled = phase !== "running" && !paused;
+    controls.pause.disabled = !!ranked || (phase !== "running" && !paused);
+    const rankedRunning = !!ranked && phase === "running";
+    controls.en.disabled = controls.zh.disabled = difficultyButton.disabled = !!ranked;
+    if (online) online.gameBoard.disabled = online.gameAccount.disabled = rankedRunning;
     text(controls.pause, paused ? "继续" : "暂停");
     overlay.hidden = result.hidden = !paused && !finished;
     replay.hidden = resultDistance.hidden = !finished;
@@ -110,6 +118,7 @@ export async function main(difficulty, pickDifficulty) {
       text(resultDistance, `本局跑了 ${chase.distance.toFixed(1)} 米`);
       text(get("result-status"), "被抓了");
       if (!document.hidden) replay.focus({ preventScroll: true });
+      if (ranked) void submitRankedResult();
     }
   }
 
@@ -136,18 +145,33 @@ export async function main(difficulty, pickDifficulty) {
     }
   }
 
-  function restart() {
-    const key = `${language}.${difficulty}`;
-    const deck = articleDecks[key] ??= createArticleDeck(language, articleStorage, difficulty);
-    chase = new Chase(language, seed, deck, difficulty);
+  function restart(challenge = null) {
+    const activeSeed = challenge?.seed ?? seed;
+    if (challenge) {
+      ranked = { id: challenge.run_id, engine: createRankedRun(challenge), events: [], startedAt: null };
+      chase = ranked.engine.chase;
+    } else {
+      ranked = null;
+      const key = `${language}.${difficulty}`;
+      const deck = articleDecks[key] ??= createArticleDeck(language, articleStorage, difficulty);
+      chase = new Chase(language, activeSeed, deck, difficulty);
+    }
+    controls.shuffle.disabled = Boolean(ranked);
+    if (autoRun) autoRun.disabled = Boolean(ranked);
+    text(controls.reset, ranked ? "退出挑战" : "重开");
+    text(replay, ranked ? "再挑战一局" : "再跑一局");
+    rankedResult.hidden = retryScore.hidden = true;
+    text(rankedResult, "");
+    resumeAfterOnline = false;
+    app.dataset.state = "";
     app.dataset.difficulty = difficulty;
     text(get("difficulty-current"), DIFFICULTIES[difficulty].label);
-    street.reset(seed, chase.route);
+    street.reset(activeSeed, chase.route);
     simulatedAt = performance.now();
     dirty = true;
     clearInput();
     clearError();
-    const code = seed.toString(16).padStart(8, "0");
+    const code = activeSeed.toString(16).padStart(8, "0");
     text(get("seed"), code);
     url.searchParams.set("seed", code);
     if (language === "zh") url.searchParams.set("lang", "zh");
@@ -165,12 +189,57 @@ export async function main(difficulty, pickDifficulty) {
     const delta = (now - simulatedAt) / 1000;
     simulatedAt = now;
     if (chase.phase !== "running" || delta <= 0) return;
-    chase.step(delta);
+    if (ranked) ranked.engine.advance(rankedTick(now));
+    else chase.step(delta);
     dirty = true;
     if (chase.phase === "finished") sound.play("caught");
   }
 
+  function rankedTick(now) {
+    return ranked.startedAt === null ? 0 : Math.min(MAX_RANKED_TICKS, Math.floor((now - ranked.startedAt) / RANKED_TICK_MS));
+  }
+
+  function rankedInput(now, action, value) {
+    const tick = rankedTick(now);
+    if (ranked.events.length < MAX_RANKED_EVENTS && tick < MAX_RANKED_TICKS) {
+      ranked.events.push(value === undefined ? [tick, action] : [tick, action, value]);
+    } else {
+      ranked.overflow = true;
+    }
+    const result = ranked.engine.apply(action, value);
+    if (ranked.startedAt === null && chase.phase === "running") ranked.startedAt = now;
+    return result;
+  }
+
+  async function submitRankedResult() {
+    const run = ranked;
+    if (!run || run.submitting || run.saved || chase.phase !== "finished") return;
+    rankedResult.hidden = false;
+    retryScore.hidden = true;
+    if (run.overflow) {
+      text(rankedResult, "本局输入记录超过上限。");
+      return;
+    }
+    run.submitting = true;
+    text(rankedResult, "正在校验成绩…");
+    try {
+      const score = await online.finish(run.id, run.events);
+      run.saved = true;
+      if (ranked !== run) return;
+      text(resultDistance, `本局跑了 ${(score.distance_dm / 10).toFixed(1)} 米`);
+      text(rankedResult, "成绩已提交。");
+    } catch (error) {
+      if (ranked !== run) return;
+      text(rankedResult, online.errorMessage(error, "暂时无法提交成绩。"));
+      retryScore.hidden = Boolean(error?.status && error.status >= 400 && error.status < 500
+        && error.status !== 401 && error.status !== 429);
+    } finally {
+      run.submitting = false;
+    }
+  }
+
   function pause() {
+    if (ranked) return;
     advance(performance.now());
     if (chase.phase === "running") chase.phase = "paused";
     else if (chase.phase === "paused") chase.phase = "running";
@@ -187,12 +256,17 @@ export async function main(difficulty, pickDifficulty) {
   }
 
   function submit(value, commandKey = false, target = chase.greetingTarget) {
-    advance(performance.now());
+    const now = performance.now();
+    advance(now);
     if (commandKey && !capturesCommand(value)) {
       show();
       return;
     }
-    const { correct, wrong } = chase.submit(value, target);
+    if (ranked && (chase.phase === "finished" || target !== chase.greetingTarget || !isRankedInput(value))) {
+      show();
+      return;
+    }
+    const { correct, wrong } = ranked ? rankedInput(now, "type", value) : chase.submit(value, target);
     show();
     if (!correct && !wrong) return;
     sound.unlock();
@@ -206,8 +280,37 @@ export async function main(difficulty, pickDifficulty) {
     }
   }
 
-  controls.reset.addEventListener("click", restart);
-  replay.addEventListener("click", restart);
+  controls.reset.addEventListener("click", () => restart());
+  replay.addEventListener("click", () => {
+    if (ranked) online.openBoard({ language, difficulty });
+    else restart();
+  });
+  retryScore.addEventListener("click", submitRankedResult);
+  if (online) {
+    online.setRankedStarter((challenge) => {
+      ({ language, difficulty } = challenge);
+      restart(challenge);
+    });
+    function pauseForOnline() {
+      resumeAfterOnline = !ranked && chase.phase === "running";
+      if (resumeAfterOnline) pause();
+    }
+    online.gameBoard.addEventListener("click", () => {
+      pauseForOnline();
+      online.openBoard({ language, difficulty });
+    });
+    online.gameAccount.addEventListener("click", () => {
+      pauseForOnline();
+      online.openAccount();
+    });
+    function resumeAfterOnlineCloses() {
+      if (online.isOpen()) return;
+      if (resumeAfterOnline && chase.phase === "paused" && !document.hidden) pause();
+      resumeAfterOnline = false;
+    }
+    online.boardDialog.addEventListener("close", resumeAfterOnlineCloses);
+    online.accountDialog.addEventListener("close", resumeAfterOnlineCloses);
+  }
   controls.pause.addEventListener("click", pause);
   if (autoRun) {
     autoRun.type = "button";
@@ -282,20 +385,24 @@ export async function main(difficulty, pickDifficulty) {
     if (document.hidden && chase.phase === "running") pause();
   });
   document.addEventListener("keydown", (event) => {
-    if (guide.open || difficultyDialog.open) return;
+    if (guide.open || difficultyDialog.open || online?.isOpen()) return;
     if (event.isComposing || input.dataset.composing === "true" || event.keyCode === 229) return;
     if (event.ctrlKey || event.altKey || event.metaKey) return;
     if (canType() && chase.greetingTarget && event.key === "Escape" && !event.repeat) {
       event.preventDefault();
-      advance(performance.now());
-      chase.cancelGreeting();
+      const now = performance.now();
+      advance(now);
+      if (ranked && chase.phase !== "finished") rankedInput(now, "cancel-greeting");
+      else chase.cancelGreeting();
       show();
       return;
     }
     if (canType() && chase.rewardCommand && (event.key === "Escape" || event.key === "Backspace")) {
       event.preventDefault();
-      advance(performance.now());
-      chase.editRewardCommand(event.key);
+      const now = performance.now();
+      advance(now);
+      if (ranked && chase.phase !== "finished") rankedInput(now, event.key === "Backspace" ? "erase" : "cancel-reward");
+      else chase.editRewardCommand(event.key);
       show();
       return;
     }
@@ -330,7 +437,7 @@ export async function main(difficulty, pickDifficulty) {
   difficultyButton.disabled = false;
   input.disabled = false;
   get("loading").hidden = true;
-  restart();
+  restart(initialChallenge);
 
   new ResizeObserver(() => { dirty = true; }).observe(view);
   function frame() {
@@ -338,7 +445,7 @@ export async function main(difficulty, pickDifficulty) {
     advance(now);
     if (dirty) {
       const { warning, pedestrianInSight } = street.draw(chase, Math.min(.10, (now - drawnAt) / 1000));
-      if (pedestrianInSight) chase.revealPedestrian();
+      if (!ranked && pedestrianInSight) chase.revealPedestrian();
       if (app.dataset.policeWarning !== warning) app.dataset.policeWarning = warning;
       drawnAt = now;
       dirty = false;
