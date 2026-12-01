@@ -1,5 +1,6 @@
-export function connectTypingInput(input, submit, unlockSound) {
+export function connectTypingInput(input, submit, unlockSound, typingTarget) {
   let composing = false;
+  let compositionTarget;
   let lastCommit;
   let commitTimer;
 
@@ -10,6 +11,7 @@ export function connectTypingInput(input, submit, unlockSound) {
 
   function clear() {
     composing = false;
+    compositionTarget = undefined;
     input.dataset.composing = "false";
     input.value = "";
     clearCommit();
@@ -20,17 +22,19 @@ export function connectTypingInput(input, submit, unlockSound) {
     unlockSound();
     clearCommit();
     composing = true;
+    compositionTarget = typingTarget();
     input.dataset.composing = "true";
   });
 
   input.addEventListener("compositionend", (event) => {
     const commit = composing && !input.readOnly ? event.data : "";
+    const target = compositionTarget;
     clear();
     if (!commit) return;
     // Some engines send a final insertText after compositionend for the same commit.
     lastCommit = commit;
     commitTimer = setTimeout(clearCommit, 0);
-    submit(commit);
+    submit(commit, target);
   });
 
   input.addEventListener("input", (event) => {

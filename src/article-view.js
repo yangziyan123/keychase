@@ -1,5 +1,3 @@
-import { articleAt } from "./articles.js";
-
 function makePassage(article) {
   const node = document.createElement("div");
   const letters = [];
@@ -8,42 +6,52 @@ function makePassage(article) {
     const spans = paragraph.map((character) => {
       const span = document.createElement("span");
       span.textContent = character;
-      if (character === " ") span.className = "space";
       return span;
     });
     letters.push(...spans);
     line.append(...spans);
     node.append(line);
   }
-  return { node, letters };
+  return { article, node, letters };
 }
 
-export function createArticleView(viewport, track, instruction) {
-  let language;
+export function createArticleView(viewport, track, instruction, source) {
   let articleIndex = -1;
   let characterIndex = 0;
-  let letters;
+  let passage;
+  let preview;
   let current;
   let challenge;
   let targetLetters = [];
 
   function align() {
-    if (current) viewport.scrollTop = current.offsetTop - letters[0].offsetTop;
+    if (current) viewport.scrollTop = current.offsetTop - passage.letters[0].offsetTop;
   }
   new ResizeObserver(align).observe(viewport);
 
-  return function show(nextArticleIndex, nextCharacterIndex, nextLanguage = "en", nextChallenge = null) {
-    if (language !== nextLanguage || articleIndex !== nextArticleIndex) {
-      language = nextLanguage;
+  return function show({ article, nextArticle, articleIndex: nextArticleIndex, index: nextCharacterIndex, language, challengeTarget: nextChallenge }) {
+    if (passage?.article !== article || articleIndex !== nextArticleIndex) {
+      if (preview?.article === article && nextArticleIndex === articleIndex + 1) {
+        passage.node.remove();
+        passage = preview;
+        preview = makePassage(nextArticle);
+        track.append(preview.node);
+      } else {
+        passage = makePassage(article);
+        preview = makePassage(nextArticle);
+        track.replaceChildren(passage.node, preview.node);
+      }
       articleIndex = nextArticleIndex;
       characterIndex = 0;
       viewport.lang = language === "zh" ? "zh-CN" : "en";
-      const passage = makePassage(articleAt(articleIndex, language));
-      const preview = makePassage(articleAt(articleIndex + 1, language));
-      letters = passage.letters;
       current = undefined;
-      track.replaceChildren(passage.node, preview.node);
+      challenge = undefined;
+      targetLetters = [];
+      source.textContent = `${article.title} · ${article.author}`;
+      source.title = source.textContent;
+      source.hidden = false;
     }
+    const { letters } = passage;
     if (challenge !== nextChallenge) {
       for (const letter of targetLetters) letter.classList.remove("bend-target");
       challenge = nextChallenge;

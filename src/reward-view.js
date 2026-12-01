@@ -1,4 +1,4 @@
-import { REWARDS, REWARD_WINDOW } from "./bend-rewards.js";
+import { REWARDS } from "./bend-rewards.js";
 import { createRewardIcon } from "./reward-icons.js";
 
 function renderCard(reward) {
@@ -26,7 +26,6 @@ export function createRewardGuide(button, dialog) {
   const body = dialog.querySelector(".reward-guide-body");
   const hint = document.createElement("p");
   hint.className = "reward-guide-hint";
-  hint.textContent = `入弯后 ${REWARD_WINDOW} 秒内，键入卡片上的 @ 指令领取奖励。`;
   body.append(hint);
 
   for (const [kind, label] of [
@@ -62,7 +61,8 @@ export function createRewardGuide(button, dialog) {
   window.addEventListener("resize", reposition);
   window.addEventListener("scroll", reposition, { passive: true });
 
-  return function openGuide() {
+  return function openGuide(rewardWindow) {
+    hint.textContent = `入弯后 ${rewardWindow} 秒内，键入卡片上的 @ 指令领取奖励。`;
     position();
     dialog.showModal();
   };
@@ -80,7 +80,7 @@ export function createRewardView(panel, feedback, announcement) {
 
   return function showRewards(chase) {
     const { rewardOffer, rewardCommand, rewardNotice, elapsed } = chase;
-    const active = chase.phase === "running";
+    const active = chase.phase === "running" && !chase.greetingTarget;
     const hidePanel = !active || !rewardOffer;
     const hideFeedback = !active || !!rewardOffer || !rewardNotice || elapsed >= rewardNotice.until;
     if (panel.hidden !== hidePanel) panel.hidden = hidePanel;
@@ -103,7 +103,7 @@ export function createRewardView(panel, feedback, announcement) {
     const remaining = Math.max(0, rewardOffer.until - elapsed);
     const time = `${remaining.toFixed(1)} 秒`;
     if (timer.textContent !== time) timer.textContent = time;
-    timeBar.style.transform = `scaleX(${remaining / REWARD_WINDOW})`;
+    timeBar.style.transform = `scaleX(${remaining / rewardOffer.duration})`;
 
     if (shownCommand === rewardCommand) return;
     shownCommand = rewardCommand;

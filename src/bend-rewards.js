@@ -1,11 +1,8 @@
 import { randomFor } from "./route.js";
 
-export const REWARD_WINDOW = 5;
-
 const rewards = [
   ["top", "轻跑鞋", "极速 +1.2 m/s", "speed", Infinity],
   ["kick", "弹簧鞋垫", "每字提速 +0.10 m/s", "speed", 4],
-  ["base", "巡航步伐", "基础速度 +0.5 m/s", "speed", 4],
   ["hold", "长呼吸", "减速前多保速 0.10 秒", "control", 4],
   ["pace", "稳速步", "自然减速率降低 12%", "control", 4],
   ["turn", "弯道惯性", "完成弯道挑战，保速 2 秒", "control", 1],

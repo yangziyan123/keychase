@@ -1,19 +1,12 @@
-import { articleAt } from "./articles.js";
+import { createArticleDeck } from "./articles.js";
 import { Pursuit } from "./pursuit.js";
-import { drawBendRewards, REWARDS, REWARD_WINDOW } from "./bend-rewards.js";
+import { drawBendRewards, REWARDS } from "./bend-rewards.js";
+import { DEFAULT_DIFFICULTY, DIFFICULTIES } from "./difficulty.js";
+import { isGreetingKey, nextPedestrian } from "./pedestrians.js";
 import { createRoute, randomFor } from "./route.js";
 
 const AUTO_INPUT_INTERVAL = .1;
 const AUTO_REWARD_DELAY = .6;
-const SPEEDS = Object.freeze({
-  baseSpeed: 3,
-  maxSpeed: 13,
-  boost: .5,
-  brakeDelay: .25,
-  deceleration: 2.5,
-  policeStartSpeed: 4.5,
-  policeAcceleration: .3,
-});
 
 export class Chase extends Pursuit {
   articleIndex = 0;
@@ -25,6 +18,10 @@ export class Chase extends Pursuit {
   rewardCommand = "";
   rewardNotice = null;
   bendChallenge = null;
+  recentPedestrian = null;
+  pedestrianNotice = null;
+  #articles;
+  #baseSpeeds;
   #nextAutoInput = 0;
   #autoReward = null;
   #lastBend = null;
@@ -36,12 +33,21 @@ export class Chase extends Pursuit {
   #sipUntil = 0;
   #recovery = null;
   #recovered = false;
+  #difficulty;
 
-  constructor(language, seed = 0) {
-    super({ ...SPEEDS });
+  constructor(language, seed = 0, articles, difficulty = DEFAULT_DIFFICULTY) {
+    const profile = DIFFICULTIES[difficulty];
+    const speeds = { ...profile.speeds, ...profile[language === "zh" ? "zh" : "en"] };
+    super({ ...speeds }, profile.startLead);
     this.language = language;
     this.seed = seed;
+    this.rewardWindow = profile.rewardWindow;
     this.route = createRoute(seed);
+    this.#difficulty = difficulty;
+    this.pedestrian = nextPedestrian(this.route, seed, language, difficulty, this.thief);
+    this.#baseSpeeds = speeds;
+    this.#articles = articles ?? createArticleDeck(language, undefined, difficulty);
+    this.article = this.#articles.draw();
   }
 
   get accuracy() {
@@ -55,11 +61,46 @@ export class Chase extends Pursuit {
   }
 
   get expectedCharacter() {
-    return articleAt(this.articleIndex, this.language).characters[this.index];
+    return this.article.characters[this.index];
+  }
+
+  get nextArticle() {
+    return this.#articles.peek();
   }
 
   get canStartRewardCommand() {
-    return this.phase === "running" && !!this.rewardOffer && this.expectedCharacter !== "@";
+    return this.phase === "running" && !this.greetingTarget && !!this.rewardOffer && this.expectedCharacter !== "@";
+  }
+
+  get greetingOffer() {
+    const pedestrian = this.pedestrian;
+    return pedestrian.promptDistance && !pedestrian.greeted && this.phase !== "finished" ? pedestrian : null;
+  }
+
+  get greetingTarget() {
+    const offer = this.greetingOffer;
+    return offer?.active ? offer : null;
+  }
+
+  get canStartGreeting() {
+    return this.phase === "running" && !!this.greetingOffer && !this.greetingTarget && !isGreetingKey(this.expectedCharacter);
+  }
+
+  revealPedestrian() {
+    const pedestrian = this.pedestrian;
+    if (this.phase !== "running" || pedestrian.promptDistance) return;
+    const distance = pedestrian.at - this.thief;
+    if (distance < Math.max(3, this.runningSpeed * 1.2)) return;
+    const seconds = distance / Math.max(this.runningSpeed, this.speeds.maxSpeed * .65);
+    if (seconds < (this.language === "zh" ? 3.2 : 2.4)) pedestrian.phrase = pedestrian.shortPhrase;
+    pedestrian.promptDistance = distance;
+  }
+
+  cancelGreeting() {
+    const greeting = this.greetingTarget;
+    if (!greeting) return;
+    greeting.active = false;
+    greeting.index = 0;
   }
 
   get challengeTarget() {
@@ -88,10 +129,11 @@ export class Chase extends Pursuit {
       // Keep bend and proximity triggers responsive during long frames.
       const duration = Math.min(.05, end - this.elapsed, untilAutoInput);
       const speedBefore = this.speed;
-      super.step(duration);
+      super.step(duration, this.pedestrian.at);
       if (this.phase === "finished") break;
       if (this.#recovery) this.#recovery.lost += Math.max(0, speedBefore - this.speed);
       this.#updateBend();
+      this.#updatePedestrian();
       this.#checkItems();
     }
     if (this.phase === "finished") {
@@ -103,6 +145,15 @@ export class Chase extends Pursuit {
 
   #typeAutomatically() {
     this.#nextAutoInput = this.elapsed + AUTO_INPUT_INTERVAL;
+    const greeting = this.greetingTarget;
+    if (greeting) {
+      this.submit(greeting.phrase[greeting.index]);
+      return;
+    }
+    if (!this.rewardCommand && this.canStartGreeting) {
+      this.submit("#");
+      return;
+    }
     const offer = this.rewardOffer;
     if (offer && !this.#autoReward) {
       const random = randomFor(this.seed ^ 0xa6e85423, offer.bend);
@@ -118,6 +169,30 @@ export class Chase extends Pursuit {
       return;
     }
     this.#typeCharacter(this.expectedCharacter);
+  }
+
+  #updatePedestrian() {
+    const pedestrian = this.pedestrian;
+    if (this.thief >= pedestrian.at) {
+      this.recentPedestrian = { ...pedestrian, passedAt: this.elapsed };
+      if (pedestrian.promptDistance && !pedestrian.greeted) {
+        this.stumble();
+        this.pedestrianNotice = { outcome: "collision" };
+      }
+      this.pedestrian = nextPedestrian(this.route, this.seed, this.language, this.#difficulty, this.thief, pedestrian);
+    }
+  }
+
+  #typeGreeting(greeting, character) {
+    this.attempts++;
+    if (character.toLowerCase() !== greeting.phrase[greeting.index]) return false;
+    this.correct++;
+    this.accelerate();
+    if (++greeting.index === greeting.phrase.length) {
+      greeting.greeted = true;
+      this.pedestrianNotice = { outcome: "avoided", until: this.elapsed + 1.6 };
+    }
+    return true;
   }
 
   #closeOffer() {
@@ -141,10 +216,9 @@ export class Chase extends Pursuit {
     this.bendChallenge = null;
     if (this.#levels.turn || this.#levels.bet) {
       const length = this.language === "zh" ? 4 : 8;
-      const article = articleAt(this.articleIndex, this.language);
       this.bendChallenge = {
         bend: piece.index, articleIndex: this.articleIndex, start: this.index,
-        end: Math.min(this.index + length, article.characters.length),
+        end: Math.min(this.index + length, this.article.characters.length),
         inertia: !!this.#levels.turn, bet: !!this.#levels.bet,
         completed: false, failed: false, reward: null,
       };
@@ -154,7 +228,8 @@ export class Chase extends Pursuit {
       bend: piece.index,
       options: drawBendRewards(this.seed, piece.index, firstBend,
         ({ id, limit }) => this.#levels[id] < limit),
-      until: this.elapsed + REWARD_WINDOW,
+      duration: this.rewardWindow,
+      until: this.elapsed + this.rewardWindow,
     };
   }
 
@@ -167,14 +242,13 @@ export class Chase extends Pursuit {
     if (this.#levels[id] >= limit) return;
     this.#levels[id]++;
     const levels = this.#levels;
+    const base = this.#baseSpeeds;
     Object.assign(this.speeds, {
-      maxSpeed: SPEEDS.maxSpeed + 1.2 * levels.top + 3 * levels.over,
-      baseSpeed: SPEEDS.baseSpeed + .5 * levels.base,
-      boost: SPEEDS.boost + .1 * levels.kick,
-      brakeDelay: SPEEDS.brakeDelay + .1 * levels.hold,
-      deceleration: SPEEDS.deceleration * (.88 ** levels.pace) * (1.35 ** levels.over),
+      maxSpeed: base.maxSpeed + 1.2 * levels.top + 3 * levels.over,
+      boost: base.boost + .1 * levels.kick,
+      brakeDelay: base.brakeDelay + .1 * levels.hold,
+      deceleration: base.deceleration * (.88 ** levels.pace) * (1.35 ** levels.over),
     });
-    this.speed = Math.max(this.speed, this.speeds.baseSpeed);
     if (id === "sip") this.#sipBend = this.#lastBend;
     if (id === "heat") this.#streak = 0;
     this.#notify(reward, extra ? "押注成功" : "已获得");
@@ -257,20 +331,31 @@ export class Chase extends Pursuit {
       if (this.bendChallenge.inertia) this.holdSpeed(2);
       this.#resolveBet();
     }
-    if (this.index === articleAt(this.articleIndex, this.language).characters.length) {
+    if (this.index === this.article.characters.length) {
       this.index = 0;
       this.articleIndex++;
+      this.article = this.#articles.draw();
     }
     this.#checkItems();
     return true;
   }
 
-  submit(value) {
+  submit(value, greeting = this.greetingTarget) {
     let correct = 0;
     let wrong = 0;
     if (this.phase !== "ready" && this.phase !== "running") return { correct, wrong };
+    if (greeting && greeting !== this.greetingTarget) return { correct, wrong };
     for (const character of value) {
-      if (this.rewardCommand) this.#typeReward(character);
+      if (greeting) {
+        if (this.#typeGreeting(greeting, character)) correct++;
+        else wrong++;
+        if (greeting.greeted) break;
+      } else if (isGreetingKey(character) && this.canStartGreeting) {
+        greeting = this.greetingOffer;
+        greeting.active = true;
+        this.rewardCommand = "";
+        this.#autoReward = null;
+      } else if (this.rewardCommand) this.#typeReward(character);
       else if (character === "@" && this.canStartRewardCommand) this.rewardCommand = "@";
       else if (this.#typeCharacter(character)) correct++;
       else wrong++;

@@ -8,7 +8,20 @@
     <title>键盘追缉</title>
   </head>
   <body>
-    <main class="game" id="app" data-state="loading">
+    <main class="cover" id="cover">
+      <div class="cover-artwork">
+        <h1 class="cover-brand">
+          <img src="./assets/keychase-logo-clean.png" alt="" width="1254" height="1254" />
+          <span>键盘追缉</span>
+        </h1>
+        <img class="cover-image" id="cover-image" src="./assets/keychase-cover-clean.png" width="1672" height="941" fetchpriority="high"
+          alt="橙衣小偷从斑马线冲向镜头，蓝制服警察紧追在后" />
+        <button class="cover-start" id="start-game" type="button" aria-haspopup="dialog" aria-controls="difficulty-dialog" disabled>
+          <span class="cover-start-face"><span class="cover-start-icon" aria-hidden="true"></span>开始游戏</span>
+        </button>
+      </div>
+    </main>
+    <main class="game" id="app" data-state="loading" tabindex="-1" hidden>
       <header class="dashboard">
         <h1 class="wordmark"><img class="wordmark-icon" src="./assets/keychase-logo-clean.png" alt="" width="48" height="48" />键盘追缉</h1>
         <dl class="metrics" aria-label="对局数据">
@@ -19,11 +32,28 @@
           <div class="metric"><dt>打字速度</dt><dd><span id="rate">—</span> <small id="rate-unit">词/分</small></dd></div>
           <div class="metric"><dt>正确率</dt><dd><span id="accuracy">—</span><small id="accuracy-unit" hidden>%</small></dd></div>
         </dl>
+        <button class="difficulty-toggle" id="difficulty-toggle" type="button"
+          aria-haspopup="dialog" aria-controls="difficulty-dialog" disabled>
+          <span>难度</span><strong id="difficulty-current">普通</strong>
+        </button>
       </header>
 
       <div class="playfield">
         <div class="stage">
-          <div id="view" class="view" aria-label="实时街区画面"></div>
+          <div id="view" class="view" aria-label="实时街区画面">
+            <span class="police-callout" aria-hidden="true" hidden>站住！</span>
+            <span class="pedestrian-callout" aria-hidden="true" hidden>路人</span>
+            <div class="pedestrian-prompt" id="pedestrian-prompt" aria-hidden="true" hidden>
+              <div class="pedestrian-heading">
+                <strong class="pedestrian-start"><kbd>#</kbd> 喊话</strong>
+                <strong class="pedestrian-active">输入喊话</strong>
+                <span class="pedestrian-distance"></span>
+              </div>
+              <div class="pedestrian-phrase"><span class="done"></span><span class="current"></span><span class="pending"></span></div>
+              <div class="pedestrian-progress"><div></div></div>
+            </div>
+            <div id="pedestrian-feedback" class="pedestrian-feedback" data-outcome="avoided" aria-hidden="true" hidden>完美避让</div>
+          </div>
           <aside class="bend-rewards" id="bend-rewards" aria-label="弯道奖励" hidden>
             <div class="reward-heading"><strong>弯道奖励</strong><span class="reward-timer"></span></div>
             <div class="reward-time-track" aria-hidden="true"><span class="reward-time-bar"></span></div>
@@ -60,9 +90,12 @@
           </div>
           <div class="typing-footer">
             <p id="hint"></p>
-            <input id="typing-input" type="text" lang="en" aria-label="按原文输入" aria-describedby="hint active-character" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" disabled />
+            <input id="typing-input" type="text" lang="en" aria-label="打字输入" aria-describedby="hint active-character" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" disabled />
+            <p class="article-source" id="article-source" hidden></p>
           </div>
           <span class="sr-only" id="active-character"></span>
+          <span class="sr-only" id="pedestrian-instruction"></span>
+          <span class="sr-only" role="status" id="pedestrian-announcement"></span>
           <span class="sr-only" role="status" id="typing-status"></span>
         </div>
       </div>
@@ -70,7 +103,7 @@
       <div class="controls">
         <div class="languages" role="group" aria-label="文章语言">
           <button type="button" class="button" id="en" aria-pressed="true" lang="en" disabled>English</button>
-          <button type="button" class="button" id="zh" aria-pressed="false" disabled>中文（开发中）</button>
+          <button type="button" class="button" id="zh" aria-pressed="false" lang="zh-CN" disabled>中文</button>
         </div>
         <div class="map-controls">
           <span class="seed">种子 <output id="seed"></output></span>
@@ -83,6 +116,33 @@
         </div>
       </div>
     </main>
-    <script type="module" src="/src/main.js"></script>
+    <dialog class="difficulty-dialog" id="difficulty-dialog" aria-labelledby="difficulty-heading"
+      aria-describedby="difficulty-note">
+      <form method="dialog">
+        <header class="difficulty-heading">
+          <h2 id="difficulty-heading">选择难度</h2>
+          <p id="difficulty-note"></p>
+        </header>
+        <div class="difficulty-options" role="radiogroup" aria-labelledby="difficulty-heading">
+          <label class="difficulty-option">
+            <input class="sr-only" name="difficulty" type="radio" value="easy" />
+            <span class="difficulty-card"><strong>简单</strong><small>短句为主，追击较缓</small></span>
+          </label>
+          <label class="difficulty-option">
+            <input class="sr-only" name="difficulty" type="radio" value="normal" checked />
+            <span class="difficulty-card"><strong>普通</strong><small>长短句混排，追击适中</small></span>
+          </label>
+          <label class="difficulty-option">
+            <input class="sr-only" name="difficulty" type="radio" value="hard" />
+            <span class="difficulty-card"><strong>困难</strong><small>长句和复杂标点，追击更紧</small></span>
+          </label>
+        </div>
+        <footer class="difficulty-actions">
+          <button class="button" id="difficulty-cancel" type="button">取消</button>
+          <button class="button difficulty-confirm" id="difficulty-confirm" type="submit" value="confirm">进入游戏</button>
+        </footer>
+      </form>
+    </dialog>
+    <script type="module" src="/src/entry.js"></script>
   </body>
 </html>

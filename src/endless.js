@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { FOREGROUND_LAYER } from "./cutaway.js";
+import { FOREGROUND_LAYER, STREET_BUILDING_LAYER } from "./cutaway.js";
 import { BEND_APPROACH, BEND_RADIUS, CHUNK_LENGTH, STREET_HALF_DEPTH, randomFor } from "./route.js";
 
 const LANDMARK_INTERVAL = 3;
@@ -18,6 +18,7 @@ const LANDMARK_MAX_HEIGHT = 14;
 const PAVING = 0;
 const STREET = 1;
 const FOREGROUND = 2;
+const STREET_BUILDING = 3;
 
 const pick = (options, random) => options[Math.floor(random() * options.length)];
 
@@ -198,7 +199,7 @@ function layOutChunk(index, seed, catalog, roles, landmarks, foregroundSide) {
       const { bounds } = catalog.get(name);
       const x = left - (near ? -bounds.max.x : bounds.min.x) * scale;
       const z = side * (BUILDING_FRONTAGE + front + bounds.max.z * scale);
-      place(name, x, .219, z, batch, turn, scale, heightScale);
+      place(name, x, .219, z, foreground ? FOREGROUND : STREET_BUILDING, turn, scale, heightScale);
     };
     const landmark = foreground ? undefined : landmarkAt(index, seed, landmarks);
     let sections = [[0, CHUNK_LENGTH]];
@@ -284,7 +285,7 @@ function layOutBend(piece, seed, catalog, roles) {
         module: name, y: .219, scale, heightScale: scale,
         x: left - (side > 0 ? -bounds.max.x : bounds.min.x) * scale,
         z: side * (front + BUILDING_GAP / 2 + bounds.max.z * scale),
-        batch: foreground ? FOREGROUND : STREET, turn: side > 0 ? Math.PI : 0,
+        batch: foreground ? FOREGROUND : STREET_BUILDING, turn: side > 0 ? Math.PI : 0,
       };
     });
   });
@@ -296,7 +297,7 @@ function layOutBend(piece, seed, catalog, roles) {
       module: name, y: .219, scale, heightScale: scale,
       x: edge + front + BUILDING_GAP / 2 + bounds.max.z * scale,
       z: piece.turn * left - (piece.turn > 0 ? bounds.min.x : bounds.max.x) * scale,
-      batch: cameraX > 0 ? FOREGROUND : STREET, turn: -Math.PI / 2,
+      batch: cameraX > 0 ? FOREGROUND : STREET_BUILDING, turn: -Math.PI / 2,
     };
   });
 
@@ -318,7 +319,7 @@ function layOutBend(piece, seed, catalog, roles) {
       module: name, y: .219, scale, heightScale: scale,
       x: apexX + diagonal * (along + outward),
       z: piece.turn * (apexZ + diagonal * (along - outward)),
-      batch: cameraX - cameraZ * piece.turn > 0 ? FOREGROUND : STREET,
+      batch: cameraX - cameraZ * piece.turn > 0 ? FOREGROUND : STREET_BUILDING,
       turn: Math.atan2(-1, piece.turn),
     };
   });
@@ -365,7 +366,7 @@ export function createEndlessStreet(library) {
     const placements = piece.turn
       ? layOutBend(piece, seed, catalog, chunkRoles)
       : layOutChunk(piece.block, seed, catalog, chunkRoles, landmarks, piece.dz > 0 ? -1 : 1);
-    const batches = [new Map(), new Map(), new Map()];
+    const batches = [new Map(), new Map(), new Map(), new Map()];
     for (const placement of placements) {
       const { module, x, y, z, batch, turn, scale, heightScale } = placement;
       transform.position.set(x, y, z);
@@ -387,6 +388,7 @@ export function createEndlessStreet(library) {
         surface.receiveShadow = true;
         surface.castShadow = batch !== PAVING;
         if (batch === FOREGROUND) surface.layers.set(FOREGROUND_LAYER);
+        if (batch === STREET_BUILDING) surface.layers.set(STREET_BUILDING_LAYER);
         chunk.add(surface);
       }
     }

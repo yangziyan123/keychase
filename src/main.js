@@ -1,10 +1,13 @@
 import { createArticleView } from "./article-view.js";
+import { createArticleDeck } from "./articles.js";
+import { DIFFICULTIES } from "./difficulty.js";
 import { createStreet } from "./street.js";
 import { Chase } from "./chase.js";
 import { createSound } from "./sound.js";
 import { connectTypingInput } from "./typing-input.js";
+import { isGreetingKey } from "./pedestrians.js";
+import { createPedestrianView } from "./pedestrian-view.js";
 import { createRewardGuide, createRewardView } from "./reward-view.js";
-import "./style.css";
 
 const get = (id) => document.getElementById(id);
 const app = get("app");
@@ -19,8 +22,7 @@ const resultDistance = get("result-distance");
 const typingStatus = get("typing-status");
 const accuracyUnit = get("accuracy-unit");
 const metrics = Object.fromEntries(["distance", "gap", "speed", "police-speed", "rate", "accuracy"].map((id) => [id, get(id)]));
-const controls = Object.fromEntries(["en", "reset", "pause", "shuffle", "mute"].map((id) => [id, get(id)]));
-const chineseButton = get("zh");
+const controls = Object.fromEntries(["en", "zh", "reset", "pause", "shuffle", "mute"].map((id) => [id, get(id)]));
 const autoRun = import.meta.env.DEV ? document.createElement("button") : null;
 
 function text(element, value) {
@@ -30,26 +32,38 @@ function text(element, value) {
 const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
 const canType = () => !input.disabled && !input.readOnly;
 const prompts = {
-  ready: "打对第一个字符起跑，空格和标点也要输入。",
+  ready: "打对第一个字符起跑，空格和标点也要输入。遇到路人时，按 # 喊他们让路。",
   running: "",
   paused: "继续后可接着输入。",
   finished: "",
 };
 const errorMessage = "输错了，请重试高亮的字符。";
 
-async function main() {
+export async function main(difficulty, pickDifficulty) {
   const street = await createStreet(view);
-  const showArticle = createArticleView(get("article-window"), get("article-track"), get("active-character"));
+  const showArticle = createArticleView(get("article-window"), get("article-track"), get("active-character"), get("article-source"));
   const showRewards = createRewardView(get("bend-rewards"), get("reward-feedback"), get("reward-announcement"));
+  const showPedestrian = createPedestrianView(get("pedestrian-prompt"), get("pedestrian-feedback"),
+    get("pedestrian-instruction"), get("pedestrian-announcement"), input);
   const guideButton = get("reward-guide-button");
   const guide = get("reward-guide");
   const openGuide = createRewardGuide(guideButton, guide);
+  const difficultyButton = get("difficulty-toggle");
+  const difficultyDialog = get("difficulty-dialog");
   const sound = createSound();
-  const clearInput = connectTypingInput(input, submit, sound.unlock);
+  const clearInput = connectTypingInput(input, (value, target) => submit(value, false, target),
+    sound.unlock, () => chase.greetingTarget);
   const url = new URL(window.location.href);
   const seedQuery = url.searchParams.get("seed") ?? "";
   let seed = /^[0-9a-f]{1,8}$/i.test(seedQuery) ? Number.parseInt(seedQuery, 16) : randomSeed();
   let language = url.searchParams.get("lang") === "zh" ? "zh" : "en";
+  let articleStorage;
+  try {
+    articleStorage = window.localStorage;
+  } catch {
+    // The article deck can run without persistent storage.
+  }
+  const articleDecks = {};
   let chase;
   let simulatedAt = performance.now();
   let drawnAt = simulatedAt;
@@ -57,6 +71,7 @@ async function main() {
   let errorTimer;
   let muted = false;
   let heardReward;
+  let heardPedestrian;
   let resumeAfterGuide = false;
 
   function focusInput() {
@@ -103,21 +118,30 @@ async function main() {
     const { gap } = chase;
     text(metrics.distance, chase.distance.toFixed(1));
     text(metrics.gap, gap > 0 && gap < .1 ? "<0.1" : gap.toFixed(1));
-    text(metrics.speed, chase.speed.toFixed(1));
+    text(metrics.speed, chase.runningSpeed.toFixed(1));
     text(metrics["police-speed"], chase.policeSpeed.toFixed(1));
     text(metrics.rate, String(chase.rate ?? "—"));
     text(metrics.accuracy, String(chase.accuracy ?? "—"));
     accuracyUnit.hidden = chase.accuracy === null;
-    showArticle(chase.articleIndex, chase.index, language, chase.challengeTarget);
+    showArticle(chase);
+    if (showPedestrian(chase)) clearError();
     showRewards(chase);
     if (heardReward !== chase.rewardNotice) {
       heardReward = chase.rewardNotice;
       if (heardReward) sound.play("reward");
     }
+    if (heardPedestrian !== chase.pedestrianNotice) {
+      heardPedestrian = chase.pedestrianNotice;
+      if (heardPedestrian) sound.play(heardPedestrian.outcome === "collision" ? "collision" : "reward");
+    }
   }
 
   function restart() {
-    chase = new Chase(language, seed);
+    const key = `${language}.${difficulty}`;
+    const deck = articleDecks[key] ??= createArticleDeck(language, articleStorage, difficulty);
+    chase = new Chase(language, seed, deck, difficulty);
+    app.dataset.difficulty = difficulty;
+    text(get("difficulty-current"), DIFFICULTIES[difficulty].label);
     street.reset(seed, chase.route);
     simulatedAt = performance.now();
     dirty = true;
@@ -132,7 +156,7 @@ async function main() {
     input.lang = language === "zh" ? "zh-CN" : "en";
     text(get("rate-unit"), language === "zh" ? "字/分" : "词/分");
     controls.en.setAttribute("aria-pressed", String(language === "en"));
-    chineseButton.setAttribute("aria-pressed", String(language === "zh"));
+    controls.zh.setAttribute("aria-pressed", String(language === "zh"));
     show();
     if (!document.hidden) focusInput();
   }
@@ -157,13 +181,18 @@ async function main() {
     else focusInput();
   }
 
-  function submit(value, commandKey = false) {
+  function capturesCommand(key) {
+    return (isGreetingKey(key) && chase.canStartGreeting)
+      || !!chase.rewardCommand || (key === "@" && chase.canStartRewardCommand);
+  }
+
+  function submit(value, commandKey = false, target = chase.greetingTarget) {
     advance(performance.now());
-    if (commandKey && !chase.rewardCommand && !(value === "@" && chase.canStartRewardCommand)) {
+    if (commandKey && !capturesCommand(value)) {
       show();
       return;
     }
-    const { correct, wrong } = chase.submit(value);
+    const { correct, wrong } = chase.submit(value, target);
     show();
     if (!correct && !wrong) return;
     sound.unlock();
@@ -209,13 +238,28 @@ async function main() {
     sound.mute(muted);
     focusInput();
   });
-  controls.en.addEventListener("click", () => {
-    if (language === "en") {
-      focusInput();
-      return;
+  for (const nextLanguage of ["en", "zh"]) {
+    controls[nextLanguage].addEventListener("click", () => {
+      if (language === nextLanguage) {
+        focusInput();
+        return;
+      }
+      language = nextLanguage;
+      restart();
+    });
+  }
+  difficultyButton.addEventListener("click", async () => {
+    const wasRunning = chase.phase === "running";
+    if (wasRunning) pause();
+    const selected = await pickDifficulty(difficulty);
+    if (selected && selected !== difficulty) {
+      difficulty = selected;
+      restart();
+    } else if (wasRunning && chase.phase === "paused" && !document.hidden) {
+      pause();
+    } else {
+      difficultyButton.focus({ preventScroll: true });
     }
-    language = "en";
-    restart();
   });
   guideButton.addEventListener("click", () => {
     resumeAfterGuide = false;
@@ -223,7 +267,7 @@ async function main() {
       pause();
       resumeAfterGuide = chase.phase === "paused";
     }
-    openGuide();
+    openGuide(chase.rewardWindow);
   });
   guide.addEventListener("close", () => {
     const resume = resumeAfterGuide && chase.phase === "paused" && !document.hidden;
@@ -238,9 +282,16 @@ async function main() {
     if (document.hidden && chase.phase === "running") pause();
   });
   document.addEventListener("keydown", (event) => {
-    if (guide.open) return;
+    if (guide.open || difficultyDialog.open) return;
     if (event.isComposing || input.dataset.composing === "true" || event.keyCode === 229) return;
     if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (canType() && chase.greetingTarget && event.key === "Escape" && !event.repeat) {
+      event.preventDefault();
+      advance(performance.now());
+      chase.cancelGreeting();
+      show();
+      return;
+    }
     if (canType() && chase.rewardCommand && (event.key === "Escape" || event.key === "Backspace")) {
       event.preventDefault();
       advance(performance.now());
@@ -260,9 +311,10 @@ async function main() {
       return;
     }
     sound.unlock();
-    if (chase.rewardCommand || (event.key === "@" && chase.canStartRewardCommand)) {
+    if (capturesCommand(event.key)) {
       event.preventDefault();
       submit(event.key, true);
+      focusInput();
       return;
     }
     if (event.target === input) return;
@@ -275,6 +327,7 @@ async function main() {
 
   for (const control of Object.values(controls)) control.disabled = false;
   guideButton.disabled = false;
+  difficultyButton.disabled = false;
   input.disabled = false;
   get("loading").hidden = true;
   restart();
@@ -284,7 +337,8 @@ async function main() {
     const now = performance.now();
     advance(now);
     if (dirty) {
-      const warning = street.draw(chase, Math.min(.10, (now - drawnAt) / 1000));
+      const { warning, pedestrianInSight } = street.draw(chase, Math.min(.10, (now - drawnAt) / 1000));
+      if (pedestrianInSight) chase.revealPedestrian();
       if (app.dataset.policeWarning !== warning) app.dataset.policeWarning = warning;
       drawnAt = now;
       dirty = false;
@@ -294,12 +348,3 @@ async function main() {
   }
   requestAnimationFrame(frame);
 }
-
-main().catch((reason) => {
-  app.dataset.state = "error";
-  get("loading").hidden = true;
-  const error = get("error");
-  error.hidden = false;
-  error.textContent = "街区加载失败。请使用支持 WebGL 2 的电脑浏览器刷新重试。";
-  console.error(reason);
-});

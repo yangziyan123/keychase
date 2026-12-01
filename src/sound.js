@@ -44,6 +44,10 @@ export function createSound() {
       } else if (name === "reward") {
         tone(now, 523, 660, .07, .055, "triangle");
         tone(now + .065, 784, 880, .13, .06, "triangle");
+      } else if (name === "collision") {
+        tone(now, 192, 57, .23, .16, "triangle");
+        tone(now + .014, 248, 96, .075, .08, "square");
+        tone(now + .085, 105, 45, .19, .095, "triangle");
       } else if (name === "wrong") {
         tone(now, 170, 106, .115, .075, "sawtooth");
       } else if (now - lastKey >= .032) {
