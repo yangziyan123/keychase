@@ -23,7 +23,7 @@
             <button class="button cover-button cover-guest" id="start-direct" type="button">直接游玩</button>
           </div>
         </div>
-        <button class="button cover-button cover-online" id="cover-online" type="button" aria-haspopup="dialog" aria-controls="online-dialog" hidden>每日排行榜</button>
+        <button class="button cover-button cover-online" id="cover-online" type="button" aria-haspopup="dialog" aria-controls="online-dialog" hidden>排行榜</button>
       </div>
     </main>
     <main class="game" id="app" data-state="loading" tabindex="-1" hidden>
@@ -114,13 +114,11 @@
         </div>
         <div class="map-controls">
           <span class="seed">种子 <output id="seed"></output></span>
-          <button type="button" class="button" id="shuffle" disabled>换地图</button>
         </div>
         <div class="run-controls">
-          <button type="button" class="button" id="game-online" aria-label="每日排行榜" aria-haspopup="dialog" aria-controls="online-dialog" hidden disabled>排行榜</button>
+          <button type="button" class="button" id="game-online" aria-haspopup="dialog" aria-controls="online-dialog" hidden disabled>排行榜</button>
           <button type="button" class="button" id="mute" aria-pressed="false" disabled>静音</button>
           <button type="button" class="button" id="reset" disabled>重开</button>
-          <button type="button" class="button" id="pause" disabled>暂停</button>
           <button type="button" class="button game-account" id="game-account" aria-haspopup="dialog" aria-controls="account-dialog" hidden disabled>登录</button>
         </div>
       </div>
@@ -154,7 +152,7 @@
     </dialog>
     <dialog class="online-dialog" id="online-dialog" aria-labelledby="online-title">
       <header class="online-header">
-        <h2 id="online-title">每日排行榜</h2>
+        <h2 id="online-title">总排行榜</h2>
         <form method="dialog">
           <button class="button" type="submit" aria-label="关闭排行榜" autofocus>关闭</button>
         </form>
@@ -177,14 +175,14 @@
         </div>
         <p id="online-board-status" role="status"></p>
         <div class="online-scores" id="online-scores" hidden>
-          <table aria-label="今日成绩">
+          <table aria-label="总榜成绩">
             <thead><tr><th scope="col">名次</th><th scope="col">玩家</th><th scope="col">里程</th><th scope="col">正确率</th></tr></thead>
             <tbody id="online-board"></tbody>
           </table>
         </div>
         <p id="online-personal" hidden></p>
         <p id="online-start-status" role="status"></p>
-        <button class="button primary online-start" id="online-start" type="button" hidden>开始今日挑战</button>
+        <button class="button primary online-start" id="online-start" type="button" hidden>开始排位挑战</button>
       </div>
     </dialog>
     <dialog class="online-dialog account-dialog" id="account-dialog" aria-labelledby="account-title">

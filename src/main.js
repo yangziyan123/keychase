@@ -25,8 +25,7 @@ const retryScore = get("retry-score");
 const typingStatus = get("typing-status");
 const accuracyUnit = get("accuracy-unit");
 const metrics = Object.fromEntries(["distance", "gap", "speed", "police-speed", "rate", "accuracy"].map((id) => [id, get(id)]));
-const controls = Object.fromEntries(["en", "zh", "reset", "pause", "shuffle", "mute"].map((id) => [id, get(id)]));
-const autoRun = import.meta.env.DEV ? document.createElement("button") : null;
+const controls = Object.fromEntries(["en", "zh", "reset", "mute"].map((id) => [id, get(id)]));
 
 function text(element, value) {
   if (element.textContent !== value) element.textContent = value;
@@ -37,7 +36,7 @@ const canType = () => !input.disabled && !input.readOnly;
 const prompts = {
   ready: "打对第一个字符起跑，空格和标点也要输入。遇到路人时，按 # 喊他们让路。",
   running: "",
-  paused: "继续后可接着输入。",
+  ...(import.meta.env.DEV ? { paused: "继续后可接着输入。" } : {}),
   finished: "",
 };
 const errorMessage = "输错了，请重试高亮的字符。";
@@ -76,6 +75,9 @@ export async function main(difficulty, pickDifficulty, online = null, initialCha
   let muted = false;
   let heardReward;
   let heardPedestrian;
+  let pauseButton;
+  let shuffleButton;
+  let autoRun;
   let resumeAfterGuide = false;
   let resumeAfterOnline = false;
 
@@ -87,16 +89,16 @@ export async function main(difficulty, pickDifficulty, online = null, initialCha
     clearTimeout(errorTimer);
     typing.dataset.error = "false";
     text(typingStatus, "");
-    text(hint, ranked && chase.phase === "ready" ? "今日挑战 · 打对第一个字符起跑。挑战计时连续进行。" : prompts[chase.phase]);
+    text(hint, ranked && chase.phase === "ready" ? "排位挑战 · 打对第一个字符起跑。挑战计时连续进行。" : prompts[chase.phase]);
   }
 
   function showPhase() {
-    const { phase, autoRunning } = chase;
-    const paused = phase === "paused";
+    const { phase } = chase;
+    const paused = import.meta.env.DEV && phase === "paused";
     const finished = phase === "finished";
-    const readOnly = paused || finished || autoRunning;
-    if (autoRun && autoRun.getAttribute("aria-pressed") !== String(autoRunning)) {
-      autoRun.setAttribute("aria-pressed", String(autoRunning));
+    const readOnly = paused || finished || (import.meta.env.DEV && chase.autoRunning);
+    if (import.meta.env.DEV && autoRun.getAttribute("aria-pressed") !== String(chase.autoRunning)) {
+      autoRun.setAttribute("aria-pressed", String(chase.autoRunning));
     }
     if (input.readOnly !== readOnly) {
       input.readOnly = readOnly;
@@ -105,15 +107,17 @@ export async function main(difficulty, pickDifficulty, online = null, initialCha
     }
     if (app.dataset.state === phase) return;
     app.dataset.state = phase;
-    controls.pause.disabled = !!ranked || (phase !== "running" && !paused);
+    if (import.meta.env.DEV) {
+      pauseButton.disabled = !!ranked || (phase !== "running" && !paused);
+      text(pauseButton, paused ? "继续" : "暂停");
+      if (paused) text(get("result-status"), "已暂停");
+    }
     const rankedRunning = !!ranked && phase === "running";
     controls.en.disabled = controls.zh.disabled = difficultyButton.disabled = !!ranked;
     if (online) online.gameBoard.disabled = online.gameAccount.disabled = rankedRunning;
-    text(controls.pause, paused ? "继续" : "暂停");
     overlay.hidden = result.hidden = !paused && !finished;
     replay.hidden = resultDistance.hidden = !finished;
     clearError();
-    if (paused) text(get("result-status"), "已暂停");
     if (finished) {
       text(resultDistance, `本局跑了 ${chase.distance.toFixed(1)} 米`);
       text(get("result-status"), "被抓了");
@@ -156,13 +160,14 @@ export async function main(difficulty, pickDifficulty, online = null, initialCha
       const deck = articleDecks[key] ??= createArticleDeck(language, articleStorage, difficulty);
       chase = new Chase(language, activeSeed, deck, difficulty);
     }
-    controls.shuffle.disabled = Boolean(ranked);
-    if (autoRun) autoRun.disabled = Boolean(ranked);
+    if (import.meta.env.DEV) {
+      shuffleButton.disabled = autoRun.disabled = Boolean(ranked);
+      resumeAfterOnline = false;
+    }
     text(controls.reset, ranked ? "退出挑战" : "重开");
     text(replay, ranked ? "再挑战一局" : "再跑一局");
     rankedResult.hidden = retryScore.hidden = true;
     text(rankedResult, "");
-    resumeAfterOnline = false;
     app.dataset.state = "";
     app.dataset.difficulty = difficulty;
     text(get("difficulty-current"), DIFFICULTIES[difficulty].label);
@@ -239,14 +244,14 @@ export async function main(difficulty, pickDifficulty, online = null, initialCha
   }
 
   function pause() {
-    if (ranked) return;
+    if (!import.meta.env.DEV || ranked) return;
     advance(performance.now());
     if (chase.phase === "running") chase.phase = "paused";
     else if (chase.phase === "paused") chase.phase = "running";
     dirty = true;
     show();
     if (document.hidden) return;
-    if (chase.phase === "paused") controls.pause.focus({ preventScroll: true });
+    if (chase.phase === "paused") pauseButton.focus({ preventScroll: true });
     else focusInput();
   }
 
@@ -296,27 +301,48 @@ export async function main(difficulty, pickDifficulty, online = null, initialCha
       if (resumeAfterOnline) pause();
     }
     online.gameBoard.addEventListener("click", () => {
-      pauseForOnline();
+      if (import.meta.env.DEV) pauseForOnline();
       online.openBoard({ language, difficulty });
     });
     online.gameAccount.addEventListener("click", () => {
-      pauseForOnline();
+      if (import.meta.env.DEV) pauseForOnline();
       online.openAccount();
     });
-    function resumeAfterOnlineCloses() {
+    const restoreAfterOnlineCloses = () => {
       if (online.isOpen()) return;
-      if (resumeAfterOnline && chase.phase === "paused" && !document.hidden) pause();
-      resumeAfterOnline = false;
-    }
-    online.boardDialog.addEventListener("close", resumeAfterOnlineCloses);
-    online.accountDialog.addEventListener("close", resumeAfterOnlineCloses);
+      const resume = import.meta.env.DEV && resumeAfterOnline && chase.phase === "paused";
+      if (import.meta.env.DEV) resumeAfterOnline = false;
+      if (document.hidden) return;
+      if (resume) pause();
+      else if (chase.phase === "running") focusInput();
+    };
+    online.boardDialog.addEventListener("close", restoreAfterOnlineCloses);
+    online.accountDialog.addEventListener("close", restoreAfterOnlineCloses);
   }
-  controls.pause.addEventListener("click", pause);
-  if (autoRun) {
-    autoRun.type = "button";
-    autoRun.className = "button";
-    autoRun.id = "auto-run";
-    autoRun.textContent = "自动跑";
+  if (import.meta.env.DEV) {
+    const createDevButton = (id, label) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button";
+      button.id = id;
+      button.textContent = label;
+      return button;
+    };
+
+    pauseButton = createDevButton("pause", "暂停");
+    pauseButton.addEventListener("click", pause);
+    controls.reset.after(pauseButton);
+
+    shuffleButton = createDevButton("shuffle", "换地图");
+    shuffleButton.addEventListener("click", () => {
+      let next = randomSeed();
+      while (next === seed) next = randomSeed();
+      seed = next;
+      restart();
+    });
+    get("seed").closest(".map-controls").append(shuffleButton);
+
+    autoRun = createDevButton("auto-run", "自动跑");
     autoRun.setAttribute("aria-pressed", "false");
     autoRun.addEventListener("click", () => {
       advance(performance.now());
@@ -329,12 +355,6 @@ export async function main(difficulty, pickDifficulty, online = null, initialCha
     });
     controls.mute.before(autoRun);
   }
-  controls.shuffle.addEventListener("click", () => {
-    let next = randomSeed();
-    while (next === seed) next = randomSeed();
-    seed = next;
-    restart();
-  });
   controls.mute.addEventListener("click", () => {
     muted = !muted;
     controls.mute.setAttribute("aria-pressed", String(muted));
@@ -352,38 +372,50 @@ export async function main(difficulty, pickDifficulty, online = null, initialCha
     });
   }
   difficultyButton.addEventListener("click", async () => {
-    const wasRunning = chase.phase === "running";
-    if (wasRunning) pause();
+    const pauseForDifficulty = import.meta.env.DEV && chase.phase === "running";
+    if (pauseForDifficulty) pause();
     const selected = await pickDifficulty(difficulty);
     if (selected && selected !== difficulty) {
       difficulty = selected;
       restart();
-    } else if (wasRunning && chase.phase === "paused" && !document.hidden) {
+    } else if (pauseForDifficulty && chase.phase === "paused" && !document.hidden) {
       pause();
+    } else if (chase.phase === "running" && !document.hidden) {
+      focusInput();
     } else {
       difficultyButton.focus({ preventScroll: true });
     }
   });
   guideButton.addEventListener("click", () => {
-    resumeAfterGuide = false;
-    if (chase.phase === "running") {
-      pause();
-      resumeAfterGuide = chase.phase === "paused";
+    if (import.meta.env.DEV) {
+      resumeAfterGuide = false;
+      if (chase.phase === "running") {
+        pause();
+        resumeAfterGuide = chase.phase === "paused";
+      }
     }
     openGuide(chase.rewardWindow);
   });
   guide.addEventListener("close", () => {
-    const resume = resumeAfterGuide && chase.phase === "paused" && !document.hidden;
-    resumeAfterGuide = false;
-    if (resume) pause();
+    if (import.meta.env.DEV) {
+      const resume = resumeAfterGuide && chase.phase === "paused" && !document.hidden;
+      resumeAfterGuide = false;
+      if (resume) {
+        pause();
+        return;
+      }
+    }
+    if (chase.phase === "running" && !document.hidden) focusInput();
     else guideButton.focus({ preventScroll: true });
   });
 
   typing.addEventListener("click", focusInput);
   view.addEventListener("click", focusInput);
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden && chase.phase === "running") pause();
-  });
+  if (import.meta.env.DEV) {
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && chase.phase === "running") pause();
+    });
+  }
   document.addEventListener("keydown", (event) => {
     if (guide.open || difficultyDialog.open || online?.isOpen()) return;
     if (event.isComposing || input.dataset.composing === "true" || event.keyCode === 229) return;
@@ -406,7 +438,7 @@ export async function main(difficulty, pickDifficulty, online = null, initialCha
       show();
       return;
     }
-    if (event.key === "Escape" && !event.repeat && ["running", "paused"].includes(chase.phase)) {
+    if (import.meta.env.DEV && event.key === "Escape" && !event.repeat && (chase.phase === "running" || chase.phase === "paused")) {
       event.preventDefault();
       pause();
       return;

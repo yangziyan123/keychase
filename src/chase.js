@@ -7,6 +7,7 @@ import { createRoute, randomFor } from "./route.js";
 
 const AUTO_INPUT_INTERVAL = .1;
 const AUTO_REWARD_DELAY = .6;
+const canAutoRun = import.meta.env?.DEV === true;
 
 export class Chase extends Pursuit {
   articleIndex = 0;
@@ -109,6 +110,7 @@ export class Chase extends Pursuit {
   }
 
   setAutoRunning(enabled) {
+    if (!canAutoRun) return;
     this.autoRunning = enabled;
     this.#autoReward = null;
     this.rewardCommand = "";
@@ -121,7 +123,7 @@ export class Chase extends Pursuit {
     if (this.phase !== "running" || seconds <= 0) return;
     const end = this.elapsed + seconds;
     while (this.phase === "running" && this.elapsed < end) {
-      const untilAutoInput = this.autoRunning ? this.#nextAutoInput - this.elapsed : Infinity;
+      const untilAutoInput = canAutoRun && this.autoRunning ? this.#nextAutoInput - this.elapsed : Infinity;
       if (untilAutoInput <= 0) {
         this.#typeAutomatically();
         continue;

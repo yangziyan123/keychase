@@ -87,7 +87,7 @@ export function createOnlineView() {
     profileForm.hidden = !signedIn || !profileLoaded;
     signOut.hidden = !signedIn;
     startButton.hidden = !startRanked || (!emailEnabled && !signedIn);
-    startButton.textContent = !signedIn ? "登录后挑战" : profileLoaded && !nickname ? "设置昵称后挑战" : "开始今日挑战";
+    startButton.textContent = !signedIn ? "登录后挑战" : profileLoaded && !nickname ? "设置昵称后挑战" : "开始排位挑战";
     startButton.disabled = busy;
     for (const control of accountDialog.querySelectorAll(".online-body button")) control.disabled = busy;
     get("online-resend").disabled = busy || Date.now() < resendAt;
@@ -111,12 +111,13 @@ export function createOnlineView() {
 
   async function refreshBoard() {
     const request = ++boardRequest;
-    const query = new URLSearchParams({ language: language.value, difficulty: difficulty.value });
+    const query = new URLSearchParams({ scope: "all", language: language.value, difficulty: difficulty.value });
     board.replaceChildren();
     boardContainer.hidden = personal.hidden = true;
+    boardStatus.hidden = false;
     boardStatus.textContent = "正在读取成绩…";
     try {
-      const { day, entries, mine, personal_best_dm: best } = await api(`leaderboard?${query}`);
+      const { entries, mine } = await api(`leaderboard?${query}`);
       if (request !== boardRequest) return;
       const rows = document.createDocumentFragment();
       for (const entry of entries) {
@@ -128,10 +129,10 @@ export function createOnlineView() {
       }
       board.appendChild(rows);
       boardContainer.hidden = entries.length === 0;
-      boardStatus.textContent = entries.length ? day : `${day} · 暂无上榜成绩`;
-      if (best !== null) {
-        const today = mine ? `今日第 ${mine.rank} 名 · ` : "";
-        personal.textContent = `${today}个人最佳 ${(best / 10).toFixed(1)} 米`;
+      boardStatus.hidden = entries.length > 0;
+      boardStatus.textContent = entries.length ? "" : "暂无上榜成绩";
+      if (mine) {
+        personal.textContent = `总榜第 ${mine.rank} 名 · 个人最佳 ${(mine.distance_dm / 10).toFixed(1)} 米`;
         personal.hidden = false;
       }
     } catch (error) {

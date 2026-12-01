@@ -72,7 +72,7 @@ function readDivision(language, difficulty) {
 }
 
 function challengeDay() {
-  // A daily board rolls over at midnight in Asia/Shanghai (UTC+8).
+  // The ranked map rotates at midnight in Asia/Shanghai (UTC+8).
   return new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
 }
 
@@ -97,14 +97,23 @@ function score(run) {
 
 async function leaderboard(request, url) {
   const { language, difficulty } = readDivision(url.searchParams.get("language"), url.searchParams.get("difficulty"));
-  const day = challengeDay();
   const userId = await player(request, true);
+  const params = { p_language: language, p_difficulty: difficulty, p_user_id: userId };
+  const cache = userId ? "no-store" : "public, max-age=15";
+
+  if (url.searchParams.get("scope") === "all") {
+    const { data, error } = await database.rpc("keychase_total_leaderboard", params);
+    if (error) throw error;
+    return reply({ language, difficulty, ...data }, 200, cache);
+  }
+
+  // Older clients still expect daily scores and a date.
+  const day = challengeDay();
   const { data, error } = await database.rpc("keychase_leaderboard", {
-    p_day: day, p_language: language, p_difficulty: difficulty,
-    p_rules_version: RANKED_RULES_VERSION, p_user_id: userId,
+    ...params, p_day: day, p_rules_version: RANKED_RULES_VERSION,
   });
   if (error) throw error;
-  return reply({ day, language, difficulty, ...data }, 200, userId ? "no-store" : "public, max-age=15");
+  return reply({ day, language, difficulty, ...data }, 200, cache);
 }
 
 async function profile(request, userId) {
